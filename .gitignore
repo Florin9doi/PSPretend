@@ -1,0 +1,9 @@
+build/
+*.o
+*.ko
+*.mod*
+*.cmd
+*.elf
+*.prx
+*.symvers
+Modules.order

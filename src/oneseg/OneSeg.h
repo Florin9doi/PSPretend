@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+
+#include <cstdint>
+#include <vector>
+
+#include "../tdmb/TDmb.h"
+
+// A synthetic ISDB-T 1seg broadcast for the 1seg tuner: a few UHF channels on air, each
+// with one service showing a generated test pattern.
+namespace OneSeg {
+
+enum {
+	MIN_CHANNEL = 13,
+	MAX_CHANNEL = 62,
+};
+
+struct ChannelInfo {
+	// The physical UHF channel.
+	int channel;
+	uint16_t networkId;
+	uint16_t serviceId;
+	// The remote control button the service is on (ARIB TR-B14), 1 to 12. Also the test pattern
+	// and the number shown on it.
+	int remoteKey;
+};
+
+// The channel's broadcast, or null if nothing is on air there.
+const ChannelInfo *FindChannel(int channel);
+// The channels on air, as the reply to a scan has them: bit (channel - 1) set for each.
+uint64_t ChannelsOnAir();
+
+// One silent AAC-LC frame with its ADTS header: stereo, 24 kHz, 1024 samples.
+std::vector<uint8_t> SilentAacFrame();
+
+// The transport stream of one channel: PAT, NIT, SDT, TOT, the 1seg PMT, H.264 video and AAC audio
+// in PES, as ARIB STD-B10 and TR-B14 lay them out.
+class StreamGenerator {
+public:
+	// startTime is the time the first frame is shown at, in seconds since 1970 (UTC). clockStart is
+	// the PCR of the first frame (90 kHz): a broadcast's clock runs on while nobody is tuned in, so
+	// tuning in again must not take it back.
+	StreamGenerator(const ChannelInfo &info, int64_t startTime, int64_t clockStart);
+	uint32_t Frame() const { return frame_; }
+	// Appends the next video frame's worth of 188-byte packets.
+	void NextFrame(std::vector<uint8_t> *out);
+
+private:
+	void WriteTables(std::vector<uint8_t> *out);
+	void WriteEitBit(std::vector<uint8_t> *out);
+	void WritePes(uint16_t pid, uint8_t streamId, const std::vector<uint8_t> &data, int64_t pts, bool randomAccess, std::vector<uint8_t> *out);
+	void WritePcr(int64_t pcr, std::vector<uint8_t> *out);
+
+	ChannelInfo info_;
+	TDmb::Service pattern_;
+	int64_t startTime_;
+	int64_t clockStart_;
+	TDmb::H264Encoder encoder_;
+	TDmb::TsMuxer mux_;
+	TDmb::Picture pic_{};
+	uint32_t frame_ = 0;
+	uint32_t audioFrame_ = 0;
+};
+
+}  // namespace OneSeg

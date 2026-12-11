@@ -1,0 +1,6 @@
+# Lets the logged-in user talk to a PSP. Copy to /etc/udev/rules.d/ and run "udevadm control --reload".
+# In order: T-DMB tuner, 1seg tuner, camera, GPS receiver.
+SUBSYSTEM=="usb", ATTR{idVendor}=="054c", ATTR{idProduct}=="039e", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="054c", ATTR{idProduct}=="02ca", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="054c", ATTR{idProduct}=="0282", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="054c", ATTR{idProduct}=="0283", TAG+="uaccess"
