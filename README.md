@@ -53,16 +53,6 @@ real tuners have built in, so without it the tuner can't send anything the PSP c
 file is the 1024-byte key table, or your own PSP's `oneseg_core.prx` from firmware 6.61, decrypted.
 The keys aren't included here.
 
-`--test` changes the DMB TV channels, to find what a PSP has trouble with:
-
-| | |
-|---|---|
-| `null` | Only null packets |
-| `novideo` | No video |
-| `noaudio` | No audio |
-| `plain` | A flat grey picture, so the video is very simple and small |
-| `nofill` | No null packets, so there's less data |
-
 ## The PSP refuses the accessory
 
 A PSP turns an accessory away if the other side reads its descriptors before the handshake, and every

@@ -107,8 +107,6 @@ public:
 	// Starts at any frame number, with an IDR picture and the tables.
 	StreamGenerator(const Service &service, uint32_t firstFrame);
 	uint32_t Frame() const { return frame_; }
-	// Sends a flat grey picture in place of the test pattern.
-	void SetPlain(bool plain) { plain_ = plain; }
 	// Appends the next video frame's worth of 188-byte packets.
 	void NextFrame(std::vector<uint8_t> *out);
 
@@ -120,7 +118,6 @@ private:
 	uint32_t frame_ = 0;
 	uint32_t audioFrame_ = 0;
 	bool needIdr_ = true;
-	bool plain_ = false;
 	TsMuxer mux_;
 	Picture pic_{};
 };

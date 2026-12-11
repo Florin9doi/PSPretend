@@ -943,11 +943,7 @@ void StreamGenerator::NextFrame(std::vector<uint8_t> *out) {
 		mux_.WriteSection(PID_OD, PsiSection(0x05, true, ES_ID_OD, slPacket), out);
 	}
 
-	if (plain_) {
-		memset(&pic_, 128, sizeof(pic_));
-	} else {
-		DrawPicture(service_, frame_, &pic_);
-	}
+	DrawPicture(service_, frame_, &pic_);
 	Bytes au;
 	encoder_.Encode(pic_, idr, &au);
 	// SL carries the NAL units with 4-byte lengths, as the avcC says, rather than start codes.

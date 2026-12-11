@@ -9,7 +9,6 @@
 #include "OneSegAccessory.h"
 
 bool g_verbose = false;
-TvTest g_tvTest = TvTest::ALL;
 int g_leadMs = 300;
 bool g_steady = false;
 double g_latitude = 48.8584;

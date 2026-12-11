@@ -96,10 +96,6 @@ const AccessoryType *FindAccessoryType(uint16_t vid, uint16_t pid);
 uint64_t NowUs();
 extern bool g_verbose;
 
-// What to leave out of the TV streams, to find what a PSP has trouble with (--test).
-enum class TvTest { ALL, NULL_PACKETS, NO_VIDEO, NO_AUDIO, PLAIN, NO_FILL };
-extern TvTest g_tvTest;
-
 // How far ahead of its clock a channel is sent.
 extern int g_leadMs;
 // Keeps the isochronous endpoint busy with empty packets when there's no data.

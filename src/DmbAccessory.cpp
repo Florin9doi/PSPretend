@@ -17,12 +17,6 @@ enum : uint8_t {
 	DMB_GET_SIGNAL = 0xFD,
 };
 
-// The PIDs the generator uses.
-enum {
-	VIDEO_PID = 0x0113,
-	AUDIO_PID = 0x0114,
-};
-
 enum : uint16_t {
 	DMB_STATUS_OK = 0,
 	DMB_STATUS_ERROR = 0x0081,
@@ -146,19 +140,6 @@ void DmbAccessory::Stop(Link &link) {
 	link.StopIsoOut();
 }
 
-// Appends TS packets, without those that --test leaves out.
-static void AppendPackets(const std::vector<uint8_t> &packets, std::vector<uint8_t> *out) {
-	for (size_t i = 0; i + 188 <= packets.size(); i += 188) {
-		const int pid = ((packets[i + 1] & 0x1F) << 8) | packets[i + 2];
-		const bool skip = g_tvTest == TvTest::NULL_PACKETS ||
-			(g_tvTest == TvTest::NO_VIDEO && pid == VIDEO_PID) ||
-			(g_tvTest == TvTest::NO_AUDIO && pid == AUDIO_PID);
-		if (!skip) {
-			out->insert(out->end(), packets.begin() + i, packets.begin() + i + 188);
-		}
-	}
-}
-
 void DmbAccessory::Tick(uint64_t nowUs, Link &link) {
 	const TDmb::Ensemble *ensemble = TDmb::FindEnsemble(frequency_);
 	if (mode_ == Mode::IDLE || nowUs < startUs_ || (mode_ == Mode::SERVICE && !ensemble)) {
@@ -193,14 +174,11 @@ void DmbAccessory::Tick(uint64_t nowUs, Link &link) {
 		} else {
 			if (!stream_) {
 				stream_ = std::make_unique<TDmb::StreamGenerator>(*service, 0);
-				stream_->SetPlain(g_tvTest == TvTest::PLAIN);
 			}
 			while ((uint64_t)stream_->Frame() * 1000000 / TDmb::VIDEO_FPS <= elapsedUs) {
-				std::vector<uint8_t> packets;
-				stream_->NextFrame(&packets);
-				AppendPackets(packets, &pending_);
+				stream_->NextFrame(&pending_);
 			}
-			while (g_tvTest != TvTest::NO_FILL && sentBytes_ + pending_.size() < elapsedUs * TV_MIN_RATE / 1000000) {
+			while (sentBytes_ + pending_.size() < elapsedUs * TV_MIN_RATE / 1000000) {
 				uint8_t packet[188];
 				memset(packet, 0xFF, sizeof(packet));
 				packet[0] = 0x47;

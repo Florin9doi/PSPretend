@@ -65,23 +65,6 @@ static std::unique_ptr<Session> FindPsp(libusb_context *ctx, bool *reported) {
 	return session;
 }
 
-static bool SetTvTest(const char *name) {
-	static const struct { const char *name; TvTest test; } tests[] = {
-		{ "null", TvTest::NULL_PACKETS },
-		{ "novideo", TvTest::NO_VIDEO },
-		{ "noaudio", TvTest::NO_AUDIO },
-		{ "plain", TvTest::PLAIN },
-		{ "nofill", TvTest::NO_FILL },
-	};
-	for (const auto &test : tests) {
-		if (!strcmp(test.name, name)) {
-			g_tvTest = test.test;
-			return true;
-		}
-	}
-	return false;
-}
-
 static bool SetPosition(const char *text) {
 	return sscanf(text, "%lf,%lf,%lf", &g_latitude, &g_longitude, &g_altitude) >= 2 &&
 		g_latitude >= -90 && g_latitude <= 90 && g_longitude >= -180 && g_longitude <= 180;
@@ -91,8 +74,6 @@ int main(int argc, char *argv[]) {
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "-v") || !strcmp(argv[i], "--verbose")) {
 			g_verbose = true;
-		} else if (!strcmp(argv[i], "--test") && i + 1 < argc && SetTvTest(argv[i + 1])) {
-			i++;
 		} else if (!strcmp(argv[i], "--lead") && i + 1 < argc) {
 			g_leadMs = std::max(0, atoi(argv[++i]));
 		} else if (!strcmp(argv[i], "--steady")) {
@@ -106,7 +87,7 @@ int main(int argc, char *argv[]) {
 		} else if (!strcmp(argv[i], "--picture") && i + 1 < argc) {
 			g_picture = argv[++i];
 		} else {
-			printf("Usage: %s [-v] [--test null|novideo|noaudio|plain|nofill] [--lead MS] [--steady]\n"
+			printf("Usage: %s [-v] [--lead MS] [--steady]\n"
 				"    [--1seg-keys FILE] [--gps LATITUDE,LONGITUDE[,ALTITUDE]] [--picture FILE.jpg]\n", argv[0]);
 			return strcmp(argv[i], "--help") ? 1 : 0;
 		}
