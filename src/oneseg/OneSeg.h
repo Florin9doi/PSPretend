@@ -26,6 +26,11 @@ struct ChannelInfo {
 	const char *name;
 	// Whether the service also carries a data broadcast (a BML page in a data carousel).
 	bool dataBroadcast;
+	// Whether the service has subtitles (ARIB STD-B24 captions).
+	bool subtitles;
+	// Whether the audio is dual mono: two languages, one per channel, which the app lets the user
+	// choose between.
+	bool dualAudio;
 };
 
 // The channel's broadcast, or null if nothing is on air there.
@@ -33,8 +38,9 @@ const ChannelInfo *FindChannel(int channel);
 // The channels on air, as the reply to a scan has them: bit (channel - 1) set for each.
 uint64_t ChannelsOnAir();
 
-// One silent AAC-LC frame with its ADTS header: stereo, 24 kHz, 1024 samples.
-std::vector<uint8_t> SilentAacFrame();
+// One AAC-LC frame with its ADTS header: 24 kHz, 1024 samples, stereo or dual mono. Each channel
+// is silent (bin 0) or a steady tone made of the one spectral line at that bin.
+std::vector<uint8_t> AacFrame(int leftBin, int rightBin, bool dualMono);
 
 // The transport stream of one channel: PAT, NIT, SDT, TOT, the 1seg PMT, H.264 video and AAC audio
 // in PES, as ARIB STD-B10 and TR-B14 lay them out, and on some channels a data carousel with a BML
@@ -53,6 +59,7 @@ private:
 	void WriteTables(std::vector<uint8_t> *out);
 	void WriteEitBit(std::vector<uint8_t> *out);
 	void WriteCarousel(std::vector<uint8_t> *out);
+	void WriteSubtitles(int64_t pts, std::vector<uint8_t> *out);
 	void WritePes(uint16_t pid, uint8_t streamId, const std::vector<uint8_t> &data, int64_t pts, bool randomAccess, std::vector<uint8_t> *out);
 	void WritePcr(int64_t pcr, std::vector<uint8_t> *out);
 

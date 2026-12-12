@@ -25,6 +25,7 @@ enum : uint16_t {
 	PID_AUDIO = 0x0183,
 	// The data carousel of the data broadcast.
 	PID_DATA = 0x0187,
+	PID_SUBTITLES = 0x0185,
 	// Broadcasts carry the PCR on a PID of its own.
 	PID_PCR = 0x01FF,
 };
@@ -32,6 +33,9 @@ enum : uint16_t {
 // 1024 samples at 24 kHz, in 90 kHz ticks.
 static const int AUDIO_FRAME_TICKS = 3840;
 static const int64_t PTS_DELAY = 45000;
+// The global gain of a channel with a tone: its one line is then 2^((TONE_GAIN - 100) / 4), and the
+// tone's peak 1/1024 of that, 4096 or an eighth of full scale.
+static const int TONE_GAIN = 188;
 // The PSI tables go out three times a second: a scan stays on a channel for about a second, and the
 // app gives up on the EIT and the BIT after one.
 static const uint32_t TABLE_INTERVAL_FRAMES = 5;
@@ -71,10 +75,10 @@ static Bytes AribText(const char *text) {
 // Terrestrial network IDs run from 0x7880 to 0x7FE8. A 1seg service ID has its type bits (8-7)
 // set to 3, partial reception.
 static const ChannelInfo channels[] = {
-	{ 21, 0x7C01, 0x0381, 1, "Test 1seg 1", false },
-	{ 24, 0x7C02, 0x0581, 2, "Test 1seg 2", false },
-	{ 27, 0x7C03, 0x0781, 3, "Test 1seg 3", false },
-	{ 30, 0x7C04, 0x0981, 4, "Station 4 (data)", true },
+	{ 21, 0x7C01, 0x0381, 1, "Test 1seg 1", false, false, false },
+	{ 24, 0x7C02, 0x0581, 2, "Test 1seg 2", false, false, true },
+	{ 27, 0x7C03, 0x0781, 3, "Test 1seg 3", false, true, false },
+	{ 30, 0x7C04, 0x0981, 4, "Station 4 (data)", true, false, false },
 };
 
 const ChannelInfo *FindChannel(int channel) {
@@ -94,9 +98,14 @@ uint64_t ChannelsOnAir() {
 	return bits;
 }
 
-Bytes SilentAacFrame() {
-	// The raw data block (ISO/IEC 14496-3): a CPE whose two channels have max_sfb 0, so no
-	// spectral data, then END.
+// Where the scalefactor bands of a long window start at 24 kHz (ISO/IEC 14496-3), up to bin 108.
+static const int SWB_OFFSETS_24K[] = { 0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 52, 60, 68, 76, 84, 92, 100, 108 };
+
+Bytes AacFrame(int leftBin, int rightBin, bool dualMono) {
+	// The raw data block (ISO/IEC 14496-3): a CPE, or for dual mono a PCE and two SCEs, then END.
+	// A channel with no tone has max_sfb 0, so no spectral data. One with a tone has a single line:
+	// bin k sounds at (k + 0.5) * 24000 / 2048 Hz, and the same value in every frame overlaps into a
+	// steady tone.
 	Bytes raw;
 	uint32_t acc = 0;
 	int bits = 0;
@@ -110,19 +119,76 @@ Bytes SilentAacFrame() {
 			}
 		}
 	};
-	put(3, 1);  // ID_CPE
-	put(4, 0);  // element_instance_tag
-	put(1, 0);  // common_window
-	for (int ch = 0; ch < 2; ch++) {
-		put(8, 100);  // global_gain
+	auto putIcs = [&](int bin) {
+		int sfb = 0;
+		while (bin != 0 && SWB_OFFSETS_24K[sfb + 1] <= bin) {
+			sfb++;
+		}
+		put(8, bin != 0 ? TONE_GAIN : 100);  // global_gain
 		put(1, 0);  // ics_reserved_bit
 		put(2, 0);  // window_sequence: ONLY_LONG
 		put(1, 0);  // window_shape
-		put(6, 0);  // max_sfb
+		put(6, bin != 0 ? sfb + 1 : 0);  // max_sfb
 		put(1, 0);  // predictor_data_present
+		if (bin != 0) {
+			// Sections: codebook 0 (all zero) up to the tone's band, then codebook 1 for it.
+			if (sfb > 0) {
+				put(4, 0);
+				put(5, sfb);
+			}
+			put(4, 1);
+			put(5, 1);
+			put(1, 0);  // its scalefactor: the global gain (a difference of 0)
+		}
 		put(1, 0);  // pulse_data_present
 		put(1, 0);  // tns_data_present
 		put(1, 0);  // gain_control_data_present
+		if (bin != 0) {
+			// Codebook 1 codes four values at a time, each -1, 0 or 1: 0 for four zeros, and these for
+			// a single 1 in each place.
+			static const uint8_t oneAt[4] = { 0x10, 0x13, 0x16, 0x14 };
+			for (int i = SWB_OFFSETS_24K[sfb]; i < SWB_OFFSETS_24K[sfb + 1]; i += 4) {
+				if (bin >= i && bin < i + 4) {
+					put(5, oneAt[bin - i]);
+				} else {
+					put(1, 0);
+				}
+			}
+		}
+	};
+	if (dualMono) {
+		// Dual mono as ARIB STD-B32 has it: channel configuration 0, and a PCE in every frame with
+		// two single channel elements at the front.
+		put(3, 5);  // ID_PCE
+		put(4, 0);  // element_instance_tag
+		put(2, 1);  // object_type: AAC LC
+		put(4, 6);  // sampling_frequency_index: 24 kHz
+		put(4, 2);  // num_front_channel_elements
+		put(4, 0);  // num_side_channel_elements
+		put(4, 0);  // num_back_channel_elements
+		put(2, 0);  // num_lfe_channel_elements
+		put(3, 0);  // num_assoc_data_elements
+		put(4, 0);  // num_valid_cc_elements
+		put(3, 0);  // no mono, stereo or matrix mixdown
+		for (int tag = 0; tag < 2; tag++) {
+			put(1, 0);  // front_element_is_cpe
+			put(4, tag);  // front_element_tag_select
+		}
+		if (bits) {
+			put(8 - bits, 0);  // byte_alignment
+		}
+		put(8, 0);  // comment_field_bytes
+		for (int tag = 0; tag < 2; tag++) {
+			put(3, 0);  // ID_SCE
+			put(4, tag);  // element_instance_tag
+			putIcs(tag == 0 ? leftBin : rightBin);
+		}
+	} else {
+		put(3, 1);  // ID_CPE
+		put(4, 0);  // element_instance_tag
+		put(1, 0);  // common_window
+		putIcs(leftBin);
+		putIcs(rightBin);
 	}
 	put(3, 7);  // ID_END
 	if (bits) {
@@ -130,10 +196,11 @@ Bytes SilentAacFrame() {
 	}
 
 	const int length = 7 + (int)raw.size();
+	const int channelConfig = dualMono ? 0 : 2;
 	Bytes f = {
 		0xFF, 0xF9,  // syncword, MPEG-2 (the PSP skips MPEG-4 headers in a recording), layer 0, no CRC
-		(uint8_t)((1 << 6) | (6 << 2)),  // AAC LC, 24 kHz, channel configuration's top bit 0
-		(uint8_t)((2 << 6) | (length >> 11)),  // channel configuration 2 (stereo)
+		(uint8_t)((1 << 6) | (6 << 2) | (channelConfig >> 2)),  // AAC LC, 24 kHz
+		(uint8_t)(((channelConfig & 3) << 6) | (length >> 11)),
 		(uint8_t)(length >> 3),
 		(uint8_t)(((length & 7) << 5) | 0x1F),  // buffer fullness 0x7FF: variable rate
 		0xFC,  // one raw data block
@@ -254,9 +321,10 @@ void StreamGenerator::WriteTables(Bytes *out) {
 		{ 0x1B, PID_VIDEO, 0x81 },  // H.264
 		{ 0x0F, PID_AUDIO, 0x83 },  // AAC with ADTS
 		{ 0x0D, PID_DATA, DATA_COMPONENT_TAG },  // DSM-CC sections: the data carousel
+		{ 0x06, PID_SUBTITLES, 0x87 },  // PES private data: subtitles
 	};
 	for (auto &st : streams) {
-		if (st.pid == PID_DATA && !info_.dataBroadcast) {
+		if ((st.pid == PID_DATA && !info_.dataBroadcast) || (st.pid == PID_SUBTITLES && !info_.subtitles)) {
 			continue;
 		}
 		pmt.push_back(st.type);
@@ -264,6 +332,10 @@ void StreamGenerator::WriteTables(Bytes *out) {
 		Bytes desc = Descriptor(0x52, { st.componentTag });  // stream_identifier_descriptor
 		if (st.pid == PID_DATA) {
 			Append(desc, Descriptor(0xFD, dataComponent));
+		} else if (st.pid == PID_SUBTITLES) {
+			// data_component_id 0x0012 (captions), and additional_arib_caption_info: DMF 0 (shown
+			// as soon as received), reserved, timing 01 (synchronised with the PTS).
+			Append(desc, Descriptor(0xFD, { 0x00, 0x12, 0x0D }));
 		}
 		Put16(pmt, 0xF000 | (uint32_t)desc.size());
 		Append(pmt, desc);
@@ -488,6 +560,82 @@ void StreamGenerator::WriteCarousel(Bytes *out) {
 	}
 }
 
+// CRC-16-CCITT, as data groups carry it (ARIB STD-B24): polynomial 0x1021, starting at 0.
+static uint16_t Crc16(const uint8_t *data, size_t size) {
+	uint16_t crc = 0;
+	for (size_t i = 0; i < size; i++) {
+		crc ^= (uint16_t)(data[i] << 8);
+		for (int bit = 0; bit < 8; bit++) {
+			crc = (crc & 0x8000) ? (uint16_t)((crc << 1) ^ 0x1021) : (uint16_t)(crc << 1);
+		}
+	}
+	return crc;
+}
+
+// A data group (ARIB STD-B24 volume 1 part 3): its ID and version, no links, the data, the CRC.
+static Bytes DataGroup(uint8_t id, const Bytes &data) {
+	Bytes g;
+	g.push_back((uint8_t)(id << 2));  // data_group_version 0
+	g.push_back(0);  // data_group_link_number
+	g.push_back(0);  // last_data_group_link_number
+	Put16(g, (uint32_t)data.size());
+	Append(g, data);
+	Put16(g, Crc16(g.data(), g.size()));
+	return g;
+}
+
+// The subtitles: once a second, the caption management data (one language, Japanese) and the
+// current statement, a line that changes every 5 seconds. A new statement goes out in the other
+// group set (A, IDs 0x00 to 0x08, or B, 0x20 to 0x28), which is how a receiver tells it from a
+// repeat.
+void StreamGenerator::WriteSubtitles(int64_t pts, Bytes *out) {
+	const uint32_t seconds = frame_ / TDmb::VIDEO_FPS;
+	const uint32_t line = seconds / 5;
+	const uint8_t groupSet = (line & 1) ? 0x20 : 0x00;
+
+	Bytes management;
+	management.push_back(0x3F);  // TMD 00 (free), reserved
+	management.push_back(1);  // num_languages
+	management.push_back(0x10);  // language_tag 0, reserved, DMF 0000
+	management.push_back('j');
+	management.push_back('p');
+	management.push_back('n');
+	management.push_back(0x00);  // Format, TCS 00 (8-bit code), rollup_mode 0
+	management.push_back(0);  // no data units
+	management.push_back(0);
+	management.push_back(0);
+
+	// The text, in the ARIB 8-bit code: CS clears the screen, then full-width characters from the
+	// Kanji set (JIS X 0208) in GR, that is with the top bit set: 字幕テスト ("subtitle test") and the
+	// line's number. The app's decoder takes any two bytes from 0xA1 up as one such character
+	// (oneseg_sdk, the statement body decoder). A line holds about 16 characters.
+	Bytes unit = { 0x0C, 0xBB, 0xFA, 0xCB, 0xEB, 0xA5, 0xC6, 0xA5, 0xB9, 0xA5, 0xC8, 0xA1, 0xA1 };
+	char number[16];
+	snprintf(number, sizeof(number), "%u", line + 1);
+	for (const char *c = number; *c; c++) {
+		// Row 3 has the digits at their ASCII positions.
+		unit.push_back(0xA3);
+		unit.push_back((uint8_t)(*c | 0x80));
+	}
+	Bytes statement;
+	statement.push_back(0x3F);  // TMD 00, reserved
+	const uint32_t loopLength = 5 + (uint32_t)unit.size();
+	statement.push_back((uint8_t)(loopLength >> 16));
+	Put16(statement, loopLength);
+	statement.push_back(0x1F);  // unit_separator
+	statement.push_back(0x20);  // data_unit_parameter: statement body
+	statement.push_back((uint8_t)(unit.size() >> 16));
+	Put16(statement, (uint32_t)unit.size());
+	Append(statement, unit);
+
+	for (const Bytes &group : { DataGroup(groupSet, management), DataGroup(groupSet + 1, statement) }) {
+		// A synchronised PES data packet: data_identifier 0x80, private_stream_id 0xFF, no header.
+		Bytes data = { 0x80, 0xFF, 0xF0 };
+		Append(data, group);
+		WritePes(PID_SUBTITLES, 0xBD, data, pts, false, out);
+	}
+}
+
 void StreamGenerator::WritePcr(int64_t pcr, Bytes *out) {
 	// Only an adaptation field: the continuity counter doesn't advance.
 	uint8_t pkt[188];
@@ -535,6 +683,9 @@ void StreamGenerator::NextFrame(Bytes *out) {
 			WriteCarousel(out);
 		}
 	}
+	if (info_.subtitles && frame_ % TDmb::VIDEO_FPS == 0) {
+		WriteSubtitles(pts, out);
+	}
 
 	// An access unit delimiter, the parameter sets before an IDR picture, and the picture.
 	static const uint8_t startCode[4] = { 0, 0, 0, 1 };
@@ -553,9 +704,11 @@ void StreamGenerator::NextFrame(Bytes *out) {
 	WritePes(PID_VIDEO, 0xE0, au, pts, idr, out);
 
 	// The audio frames that start before the next picture.
-	const Bytes silence = SilentAacFrame();
+	// Silence, or with dual mono a low tone as the main sound (left) and a high one as the second
+	// (right).
+	const Bytes audio = info_.dualAudio ? AacFrame(37, 75, true) : AacFrame(0, 0, false);
 	while ((int64_t)audioFrame_ * AUDIO_FRAME_TICKS < (int64_t)(frame_ + 1) * (90000 / TDmb::VIDEO_FPS)) {
-		WritePes(PID_AUDIO, 0xC0, silence, clockStart_ + (int64_t)audioFrame_ * AUDIO_FRAME_TICKS + PTS_DELAY, true, out);
+		WritePes(PID_AUDIO, 0xC0, audio, clockStart_ + (int64_t)audioFrame_ * AUDIO_FRAME_TICKS + PTS_DELAY, true, out);
 		audioFrame_++;
 	}
 
