@@ -24,9 +24,10 @@ bit is what the two sides then use to name the accessory.
 | `054C:02CA` | 1seg tuner | `0x0008` | Isochronous OUT |
 | `054C:0282` | Camera | `0x0002` | Bulk OUT for stills, isochronous OUT for video |
 | `054C:0283` | GPS receiver | `0x0004` | Two bulk OUT |
-| not found yet | Microphone | `0x0001` | Isochronous OUT, a USB audio class device |
+| `054C:025B` | Microphone (Skype, Talkman) | `0x0001` | Isochronous OUT, a USB audio class device |
 
-The tuners' IDs come from their applications, the camera's and the GPS receiver's from PSPSDK.
+The tuners' IDs come from their applications, the camera's and the GPS receiver's from PSPSDK, the
+microphone's from the XMB's Skype (`skype_ve.prx`).
 
 Both tuners have the same bit, so only the product ID tells them apart.
 
@@ -322,6 +323,23 @@ interface: 1 to start, 0 to stop. It then sends 16-bit mono samples (little-endi
 OUT endpoint, up to `0x80` bytes every millisecond. **`sceUsbCamReadMicBlocking` waits for them
 forever.** Until it has seen alternate setting 0 after a stop command, the driver refuses to start
 the microphone again.
+
+## Microphone
+
+The microphone on its own has a driver of its own, `usbmic.prx` (`USBMicDriver`), with the same
+commands as the camera's microphone above. Skype starts it with `USBAccBaseDriver` and calls `sceUsbActivate(0x25B)`.
+
+- It registers the accessory bit `0x0001`, so the handshake needs only that.
+- When it's attached, it compares the accessory info with `4C 05 5B 02 01 10 01 00` and does nothing
+  until they match. So the host has to send `SET_CONFIGURATION` again after the handshake, as for the
+  GPS receiver.
+- The PSP has no vendor interface besides the accessory one: interface 0 is USB audio control (a USB
+  streaming input terminal to a speaker, "USB Accessory Mic"), interface 1 is audio streaming with
+  alternate setting 1: an isochronous OUT endpoint of `0x80` bytes every millisecond, 16-bit mono PCM.
+- The driver also has a list of 18 game IDs, whose use isn't known: `UCKS45012`, `UCKS45044`,
+  `UCJS10009`, `UCJS10033`, `UCJS10034`, `UCJS10035`, `UCJS10050`, `UCJS10051`, `UCJS10053`,
+  `UCJS10054`, `UCJS10066`, `UCES00254`, `UCAS40045`, `UCAS40077`, `UCAS40078`, `NPUG80155`,
+  `NPUG80161` and `NPUG80162`.
 
 ## GPS receiver
 

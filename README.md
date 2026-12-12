@@ -1,7 +1,7 @@
 # PSPretend
 
 **Turn your PC into a PSP accessory.** PSPretend simulates the PSP's 1seg and T-DMB TV tuners, camera
-with microphone, and GPS receiver over an ordinary USB cable.
+with microphone, microphone, and GPS receiver over an ordinary USB cable.
 
 Plug the PSP into the PC, start the accessory's application on the PSP, and PSPretend acts as the
 accessory. It looks at the USB vendor and product IDs to tell which one the PSP is waiting for:
@@ -12,6 +12,7 @@ accessory. It looks at the USB vendor and product IDs to tell which one the PSP 
 | 1seg tuner | `054C:02CA` | Generated channels. Needs `--1seg-keys` | 🟢 |
 | Camera | `054C:0282` | Video and stills of a test pattern or a JPEG file. The microphone beeps every second | 🟢 |
 | GPS receiver | `054C:0283` | A fixed position and made-up satellites | 🟢 |
+| Microphone | `054C:025B` | Beeps every second | 🟢 |
 
 The PSP also needs help to accept a PC at all, see below.
 

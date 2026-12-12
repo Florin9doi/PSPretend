@@ -118,7 +118,8 @@ bool Session::Open() {
 	if (!FindEndpoints()) {
 		return false;
 	}
-	if (commands_.interface < 0 || replyInterface_ < 0) {
+	// The microphone on its own has no driver interface of its own to reply to, only USB audio.
+	if (commands_.interface < 0 || (replyInterface_ < 0 && mic_.interface < 0)) {
 		fprintf(stderr, "The PSP doesn't have the accessory interfaces\n");
 		return false;
 	}
@@ -126,7 +127,7 @@ bool Session::Open() {
 }
 
 bool Session::ReadCommands() {
-	if (!Claim(commands_.interface) || !Claim(replyInterface_) || (iso_.interface >= 0 && !Claim(iso_.interface)) ||
+	if (!Claim(commands_.interface) || (replyInterface_ >= 0 && !Claim(replyInterface_)) || (iso_.interface >= 0 && !Claim(iso_.interface)) ||
 		(bulk_.interface >= 0 && !Claim(bulk_.interface))) {
 		return false;
 	}
@@ -317,6 +318,9 @@ bool Session::Reply(uint8_t command, const uint8_t *data, size_t size) {
 }
 
 bool Session::Request(uint8_t request, uint16_t value, const uint8_t *data, size_t size) {
+	if (replyInterface_ < 0) {
+		return false;
+	}
 	const int result = libusb_control_transfer(handle_, VENDOR_OUT, request, value, replyInterface_, (uint8_t *)data, (uint16_t)size, CONTROL_TIMEOUT_MS);
 	if (result == LIBUSB_ERROR_NO_DEVICE) {
 		gone_ = true;
@@ -391,7 +395,7 @@ int Session::IsoIntervalUs() const {
 
 void Session::ResetInterface() {
 	StopIsoOut();
-	if (!gone_) {
+	if (!gone_ && replyInterface_ >= 0) {
 		libusb_set_interface_alt_setting(handle_, replyInterface_, 0);
 	}
 }

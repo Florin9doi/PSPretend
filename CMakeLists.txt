@@ -20,6 +20,7 @@ set(SOURCES
 	src/OneSegAccessory.cpp
 	src/GpsAccessory.cpp
 	src/CameraAccessory.cpp
+	src/Microphone.cpp
 	src/Picture.cpp
 	src/tdmb/TDmb.cpp
 	src/oneseg/OneSeg.cpp
@@ -43,3 +44,4 @@ add_psp_test(refused FAKE_PSP_REFUSES)
 add_psp_test(1seg FAKE_PSP_PID=0x02CA --1seg-keys test-keys.bin)
 add_psp_test(camera FAKE_PSP_PID=0x0282)
 add_psp_test(gps FAKE_PSP_PID=0x0283 --gps -12.3,45.6)
+add_psp_test(mic FAKE_PSP_PID=0x025B)

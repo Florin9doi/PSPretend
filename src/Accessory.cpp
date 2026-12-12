@@ -6,6 +6,7 @@
 #include "CameraAccessory.h"
 #include "DmbAccessory.h"
 #include "GpsAccessory.h"
+#include "Microphone.h"
 #include "OneSegAccessory.h"
 
 bool g_verbose = false;
@@ -23,6 +24,7 @@ static const AccessoryType accessoryTypes[] = {
 	{ 0x054C, 0x02CA, "1seg tuner", []() -> std::unique_ptr<Accessory> { return std::make_unique<OneSegAccessory>(); } },
 	{ 0x054C, 0x0282, "camera", []() -> std::unique_ptr<Accessory> { return std::make_unique<CameraAccessory>(); } },
 	{ 0x054C, 0x0283, "GPS receiver", []() -> std::unique_ptr<Accessory> { return std::make_unique<GpsAccessory>(); } },
+	{ 0x054C, 0x025B, "microphone", []() -> std::unique_ptr<Accessory> { return std::make_unique<MicAccessory>(); } },
 };
 
 const AccessoryType *FindAccessoryType(uint16_t vid, uint16_t pid) {

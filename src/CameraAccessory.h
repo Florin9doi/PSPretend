@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Accessory.h"
+#include "Microphone.h"
 
 // The camera (Go!Cam, Chotto Shot). See docs/usb-protocol.md for its commands.
 class CameraAccessory : public Accessory {
@@ -16,8 +17,6 @@ public:
 private:
 	void StartVideo(const std::vector<uint8_t> &payload, Link &link);
 	void TakeStill(const std::vector<uint8_t> &payload, Link &link);
-	void OnMicCommand(const Command &command, Link &link);
-	void SendSound(Link &link);
 
 	bool video_ = false;
 	int width_ = 0;
@@ -27,10 +26,7 @@ private:
 	uint64_t nextFrameUs_ = 0;
 	uint32_t frame_ = 0;
 	double zoom_ = 1.0;
-	// The microphone's sample rate, and how many samples it has sent.
-	int micRate_ = 0;
-	uint64_t micSample_ = 0;
-	uint64_t micPacket_ = 0;
+	Microphone mic_;
 	// The rest of a video frame, then that of a still.
 	std::vector<uint8_t> pending_;
 	std::vector<uint8_t> still_;

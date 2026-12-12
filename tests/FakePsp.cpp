@@ -27,6 +27,8 @@ enum { ISO_PACKET = 0xC0, BITS = 8 };
 enum { ISO_PACKET = 0x380, BITS = 2 };
 #elif FAKE_PSP_PID == 0x0283
 enum { ISO_PACKET = 0x200, BITS = 4 };
+#elif FAKE_PSP_PID == 0x025B
+enum { ISO_PACKET = 0x200, BITS = 1 };
 #else
 enum { ISO_PACKET = 0x200, BITS = 8 };
 #endif
@@ -97,6 +99,13 @@ static std::vector<Step> steps = {
 	{ { 4, 0, 0x03, 1, 0 }, 0, 2600, 'G' },
 	{ { 4, 0, 0x02, 0 }, 0, 0, 0 },
 	{ { 4, 0, 0x03, 1, 0 }, 0, 1500, 'E' },
+#elif FAKE_PSP_PID == 0x025B
+	// The microphone on its own: stop first, as Skype does, then 44100 Hz and 11025 Hz.
+	{ { 1, 0, 0x02, 0 }, 0, 100, 'Q' },
+	{ { 1, 0, 0x01, 14, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 2, 0, 44, 0 }, 0, 1000, 'M' },
+	{ { 1, 0, 0x02, 0 }, 0, 100, 'Q' },
+	{ { 1, 0, 0x01, 14, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 2, 0, 11, 0 }, 0, 1000, 'L' },
+	{ { 1, 0, 0x02, 0 }, 0, 100, 'Q' },
 #else
 	{ { 8, 0, 0x09, 0 }, 2, 0, 0 },
 	// Scanning: 181280 kHz.
@@ -125,8 +134,8 @@ static bool authenticated = false;
 static int altSetting = 0;
 static int claims = 0;
 static bool gotInfo = false;
-// The GPS driver only sees the info if it's attached after the handshake.
-static bool attached = FAKE_PSP_PID != 0x0283;
+// The GPS and microphone drivers only see the info if they're attached after the handshake.
+static bool attached = FAKE_PSP_PID != 0x0283 && FAKE_PSP_PID != 0x025B;
 static int authTries = 0;
 static std::chrono::steady_clock::time_point stepUntil;
 static libusb_transfer *interruptTransfer;
@@ -291,6 +300,9 @@ static void CheckReceived(char kind, int ms) {
 	case 'M':
 		CHECK(micAlt == 1 && micBytes >= (size_t)ms * 80 && micBytes <= (size_t)ms * 95);
 		break;
+	case 'L':
+		CHECK(micAlt == 1 && micBytes >= (size_t)ms * 20 && micBytes <= (size_t)ms * 24);
+		break;
 	case 'Q':
 		CHECK(micAlt == 0 && micIso.empty());
 		micBytes = 0;
@@ -421,10 +433,17 @@ int LIBUSB_CALL libusb_get_active_config_descriptor(libusb_device *, libusb_conf
 	interfaces[2].num_altsetting = 2;
 	interfaces[0].altsetting = dmb;
 	interfaces[0].num_altsetting = 2;
+#if FAKE_PSP_PID == 0x025B
+	// Only the accessory interface and the microphone's: USB audio control, then streaming.
+	static libusb_interface_descriptor control{};
+	control.bInterfaceClass = LIBUSB_CLASS_AUDIO;
+	interfaces[0].altsetting = &control;
+	interfaces[0].num_altsetting = 1;
+#endif
 	interfaces[1].altsetting = &acc;
 	interfaces[1].num_altsetting = 1;
 	static libusb_config_descriptor desc{};
-	desc.bNumInterfaces = FAKE_PSP_PID == 0x0282 ? 3 : 2;
+	desc.bNumInterfaces = FAKE_PSP_PID == 0x0282 || FAKE_PSP_PID == 0x025B ? 3 : 2;
 	desc.interface = interfaces;
 	*config = &desc;
 	return 0;
@@ -521,6 +540,9 @@ int LIBUSB_CALL libusb_control_transfer(libusb_device_handle *, uint8_t type, ui
 		CHECK(authenticated && length == 8);
 		gotInfo = true;
 		CHECK(FAKE_PSP_PID != 0x0283 || (data[5] == 0x10 && data[3] < 0x16));
+		// usbmic.prx needs exactly these.
+		static const uint8_t micInfo[8] = { 0x4C, 0x05, 0x5B, 0x02, 0x01, 0x10, 0x01, 0x00 };
+		CHECK(FAKE_PSP_PID != 0x025B || memcmp(data, micInfo, 8) == 0);
 		return length;
 	}
 	CHECK(waiting && step < steps.size() && length == steps[step].reply);
@@ -610,7 +632,7 @@ int LIBUSB_CALL libusb_handle_events_timeout_completed(libusb_context *, timeval
 			return 0;
 		}
 		if (current.kind) {
-			CHECK(altSetting == 1 || FAKE_PSP_PID == 0x0282 || FAKE_PSP_PID == 0x0283);
+			CHECK(altSetting == 1 || FAKE_PSP_PID == 0x0282 || FAKE_PSP_PID == 0x0283 || FAKE_PSP_PID == 0x025B);
 			CheckReceived(current.kind, current.streamMs);
 		} else {
 			CHECK(altSetting == 0);
