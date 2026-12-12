@@ -23,6 +23,9 @@ struct ChannelInfo {
 	// The remote control button the service is on (ARIB TR-B14), 1 to 12. Also the test pattern
 	// and the number shown on it.
 	int remoteKey;
+	const char *name;
+	// Whether the service also carries a data broadcast (a BML page in a data carousel).
+	bool dataBroadcast;
 };
 
 // The channel's broadcast, or null if nothing is on air there.
@@ -34,7 +37,8 @@ uint64_t ChannelsOnAir();
 std::vector<uint8_t> SilentAacFrame();
 
 // The transport stream of one channel: PAT, NIT, SDT, TOT, the 1seg PMT, H.264 video and AAC audio
-// in PES, as ARIB STD-B10 and TR-B14 lay them out.
+// in PES, as ARIB STD-B10 and TR-B14 lay them out, and on some channels a data carousel with a BML
+// page (ARIB STD-B24).
 class StreamGenerator {
 public:
 	// startTime is the time the first frame is shown at, in seconds since 1970 (UTC). clockStart is
@@ -48,6 +52,7 @@ public:
 private:
 	void WriteTables(std::vector<uint8_t> *out);
 	void WriteEitBit(std::vector<uint8_t> *out);
+	void WriteCarousel(std::vector<uint8_t> *out);
 	void WritePes(uint16_t pid, uint8_t streamId, const std::vector<uint8_t> &data, int64_t pts, bool randomAccess, std::vector<uint8_t> *out);
 	void WritePcr(int64_t pcr, std::vector<uint8_t> *out);
 

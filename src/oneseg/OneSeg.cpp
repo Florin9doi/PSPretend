@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <string>
 
 #include "OneSeg.h"
 
@@ -21,6 +23,8 @@ enum : uint16_t {
 	PID_PMT_BASE = 0x1FC8,
 	PID_VIDEO = 0x0181,
 	PID_AUDIO = 0x0183,
+	// The data carousel of the data broadcast.
+	PID_DATA = 0x0187,
 	// Broadcasts carry the PCR on a PID of its own.
 	PID_PCR = 0x01FF,
 };
@@ -31,6 +35,13 @@ static const int64_t PTS_DELAY = 45000;
 // The PSI tables go out three times a second: a scan stays on a channel for about a second, and the
 // app gives up on the EIT and the BIT after one.
 static const uint32_t TABLE_INTERVAL_FRAMES = 5;
+
+// The data broadcast's entry component. The app starts at arib-dc://-1.-1.-1/80/0000/startup.bml:
+// this component, module 0, the resource startup.bml.
+static const uint8_t DATA_COMPONENT_TAG = 0x80;
+// The most a DDB section's block can hold: 4096 bytes less the section's and the message's headers
+// and the CRC.
+static const uint16_t DDB_BLOCK_SIZE = 4066;
 
 static void Put16(Bytes &b, uint32_t v) {
 	b.push_back((uint8_t)(v >> 8));
@@ -60,10 +71,10 @@ static Bytes AribText(const char *text) {
 // Terrestrial network IDs run from 0x7880 to 0x7FE8. A 1seg service ID has its type bits (8-7)
 // set to 3, partial reception.
 static const ChannelInfo channels[] = {
-	{ 21, 0x7C01, 0x0381, 1 },
-	{ 24, 0x7C02, 0x0581, 2 },
-	{ 27, 0x7C03, 0x0781, 3 },
-	{ 30, 0x7C04, 0x0981, 4 },
+	{ 21, 0x7C01, 0x0381, 1, "Test 1seg 1", false },
+	{ 24, 0x7C02, 0x0581, 2, "Test 1seg 2", false },
+	{ 27, 0x7C03, 0x0781, 3, "Test 1seg 3", false },
+	{ 30, 0x7C04, 0x0981, 4, "Station 4 (data)", true },
 };
 
 const ChannelInfo *FindChannel(int channel) {
@@ -155,8 +166,8 @@ static Bytes JstTime(int64_t unixTime) {
 }
 
 // A long-form section with the given section numbers (TDmb::PsiSection writes 0 and 0).
-static Bytes NumberedSection(uint8_t tableId, uint16_t extension, const Bytes &body, uint8_t number, uint8_t last) {
-	Bytes s = TDmb::PsiSection(tableId, true, extension, body);
+static Bytes NumberedSection(uint8_t tableId, uint16_t extension, const Bytes &body, uint8_t number, uint8_t last, bool privateIndicator = true) {
+	Bytes s = TDmb::PsiSection(tableId, privateIndicator, extension, body);
 	s[6] = number;
 	s[7] = last;
 	s.resize(s.size() - 4);
@@ -209,8 +220,7 @@ void StreamGenerator::WriteEitBit(Bytes *out) {
 
 void StreamGenerator::WriteTables(Bytes *out) {
 	const uint16_t tsid = info_.networkId;
-	char name[32];
-	snprintf(name, sizeof(name), "Test 1seg %d", info_.remoteKey);
+	const char *name = info_.name;
 
 	Bytes pat;
 	Put16(pat, 0);  // program_number 0: the NIT
@@ -223,14 +233,38 @@ void StreamGenerator::WriteTables(Bytes *out) {
 	Bytes pmt;
 	Put16(pmt, 0xE000 | PID_PCR);
 	Put16(pmt, 0xF000);  // no program descriptors
+	// The data_component_descriptor of the data broadcast (ARIB STD-B10): data_component_id 0x000D,
+	// BML for 1seg (profile C), and its additional_arib_bxml_info.
+	Bytes dataComponent;
+	Put16(dataComponent, 0x000D);
+	// transmission_format 0 (data carousel), entry_point_flag, auto_start_flag, document_resolution
+	// 0 (the browser's default).
+	dataComponent.push_back(0x30);
+	// No XML, default_version_flag 0, reserved. The app only takes the data broadcast if the BML
+	// version follows and is 12 (the firmware's oneseg_sdk, where it collects the PMT's data
+	// components).
+	dataComponent.push_back(0x0F);
+	Put16(dataComponent, 12);  // bml_major_version
+	Put16(dataComponent, 0);  // bml_minor_version
+	// additional_arib_carousel_info: data_event_id 0, no event section, nothing on demand, nothing
+	// to store.
+	dataComponent.push_back(0x07);
+	dataComponent.push_back(0x1F);
 	struct { uint8_t type; uint16_t pid; uint8_t componentTag; } streams[] = {
 		{ 0x1B, PID_VIDEO, 0x81 },  // H.264
 		{ 0x0F, PID_AUDIO, 0x83 },  // AAC with ADTS
+		{ 0x0D, PID_DATA, DATA_COMPONENT_TAG },  // DSM-CC sections: the data carousel
 	};
 	for (auto &st : streams) {
+		if (st.pid == PID_DATA && !info_.dataBroadcast) {
+			continue;
+		}
 		pmt.push_back(st.type);
 		Put16(pmt, 0xE000 | st.pid);
 		Bytes desc = Descriptor(0x52, { st.componentTag });  // stream_identifier_descriptor
+		if (st.pid == PID_DATA) {
+			Append(desc, Descriptor(0xFD, dataComponent));
+		}
 		Put16(pmt, 0xF000 | (uint32_t)desc.size());
 		Append(pmt, desc);
 	}
@@ -301,6 +335,159 @@ void StreamGenerator::WriteTables(Bytes *out) {
 	mux_.WriteSection(PID_TOT, tot, out);
 }
 
+// The page the data broadcast shows, in Shift_JIS (only ASCII here). The browser lays out a 240x480
+// page, like the app's own waiting document, and breaks lines anywhere, so each line is a paragraph
+// of its own.
+static const char *const startupBml =
+	"<?xml version=\"1.0\" encoding=\"Shift_JIS\"?>\n"
+	"<!DOCTYPE html PUBLIC \"-//ARIB//DTD XHTML BML 12.0//JA\" \"http://www.arib.or.jp/B24/DTD/bml_12_0.dtd\">\n"
+	"<?bml bml-version=\"12.0\"?>\n"
+	"<html>\n"
+	"<head>\n"
+	"<title>Data broadcast</title>\n"
+	"</head>\n"
+	"<body style=\"background-color:#000080\">\n"
+	"<div style=\"left:0px;top:0px;width:240px;height:480px;background-color:#000080\">\n"
+	"<p style=\"left:8px;top:8px;width:224px;height:24px;color:#ffff00;font-size:20px\">Station 4 (data)</p>\n"
+	"<p style=\"left:8px;top:48px;width:224px;height:20px;color:#ffffff;font-size:16px\">This page comes from</p>\n"
+	"<p style=\"left:8px;top:72px;width:224px;height:20px;color:#ffffff;font-size:16px\">the data broadcast</p>\n"
+	"<p style=\"left:8px;top:96px;width:224px;height:20px;color:#ffffff;font-size:16px\">of channel 4.</p>\n"
+	"<p style=\"left:8px;top:144px;width:224px;height:20px;color:#ffffff;font-size:16px\">Press R to close it.</p>\n"
+	"</div>\n"
+	"</body>\n"
+	"</html>\n";
+
+// Module 0 of the carousel. The app takes a module without a type_descriptor as a MIME multipart
+// entity (ARIB STD-B24), whose first part must be an application/X-arib-resourceList. That lists
+// each resource: its name, and where its body starts in the module and how long it is.
+static Bytes DataModule() {
+	struct Resource { const char *name; const char *type; const char *body; };
+	const Resource resources[] = {
+		{ "startup.bml", "text/X-arib-bml; charset=\"Shift_JIS\"", startupBml },
+	};
+	const int count = (int)(sizeof(resources) / sizeof(resources[0]));
+	const std::string boundary = "module-boundary";
+
+	// The parts after the list, with their offsets from the start of the first of them.
+	std::string parts;
+	std::vector<size_t> headerStart, bodyStart, bodySize;
+	for (const Resource &r : resources) {
+		parts += "--" + boundary + "\r\n";
+		headerStart.push_back(parts.size());
+		parts += std::string("Content-Type: ") + r.type + "\r\n";
+		parts += std::string("Content-Location: ") + r.name + "\r\n\r\n";
+		bodyStart.push_back(parts.size());
+		bodySize.push_back(strlen(r.body));
+		parts += r.body;
+		parts += "\r\n";
+	}
+	parts += "--" + boundary + "--\r\n";
+
+	const std::string head = "Content-Type: multipart/mixed; boundary=\"" + boundary + "\"\r\n\r\n";
+	size_t listSize = 1;
+	for (const Resource &r : resources) {
+		listSize += 14 + strlen(r.name);
+	}
+	const std::string listHeader = "--" + boundary + "\r\n"
+		"Content-Type: application/X-arib-resourceList\r\n"
+		"Content-Length: " + std::to_string(listSize) + "\r\n\r\n";
+	const size_t partsStart = head.size() + listHeader.size() + listSize + 2;
+
+	// Each entry: its length, the offset of the part's headers, their length less 2 (the app
+	// takes the body to start at the sum plus 2), the body's size, 16 bits the app ignores, and
+	// the name.
+	Bytes list;
+	list.push_back((uint8_t)count);
+	for (int i = 0; i < count; i++) {
+		const size_t nameLength = strlen(resources[i].name);
+		list.push_back((uint8_t)(13 + nameLength));
+		const uint32_t offset = (uint32_t)(partsStart + headerStart[i]);
+		Put16(list, offset >> 16);
+		Put16(list, offset);
+		Put16(list, (uint32_t)(bodyStart[i] - headerStart[i] - 2));
+		Put16(list, (uint32_t)(bodySize[i] >> 16));
+		Put16(list, (uint32_t)bodySize[i]);
+		Put16(list, 0);
+		list.push_back((uint8_t)nameLength);
+		list.insert(list.end(), resources[i].name, resources[i].name + nameLength);
+	}
+
+	Bytes module(head.begin(), head.end());
+	module.insert(module.end(), listHeader.begin(), listHeader.end());
+	Append(module, list);
+	module.push_back('\r');
+	module.push_back('\n');
+	module.insert(module.end(), parts.begin(), parts.end());
+	return module;
+}
+
+// The DSM-CC message header of a DII or DDB (ISO/IEC 13818-6): protocol 0x11, type 0x03 (download),
+// the message ID, the transaction or download ID, no adaptation, the length of what follows.
+static void DsmccHeader(Bytes &b, uint16_t messageId, uint32_t id, size_t length) {
+	b.push_back(0x11);
+	b.push_back(0x03);
+	Put16(b, messageId);
+	Put16(b, id >> 16);
+	Put16(b, id);
+	b.push_back(0xFF);
+	b.push_back(0);
+	Put16(b, (uint32_t)length);
+}
+
+// The data carousel (ARIB STD-B24 volume 3): a DII announcing module 0, and the module's blocks in
+// DDBs.
+void StreamGenerator::WriteCarousel(Bytes *out) {
+	static const Bytes module = DataModule();
+	const uint32_t transactionId = 0x80000002;
+	// The top 4 bits are the data_event_id, 0 as in the PMT.
+	const uint32_t downloadId = 0x00000001;
+	const uint8_t moduleVersion = 0;
+	const int blocks = (int)((module.size() + DDB_BLOCK_SIZE - 1) / DDB_BLOCK_SIZE);
+
+	Bytes dii;
+	Put16(dii, downloadId >> 16);
+	Put16(dii, downloadId);
+	Put16(dii, DDB_BLOCK_SIZE);
+	dii.push_back(0);  // windowSize
+	dii.push_back(0);  // ackPeriod
+	Put16(dii, 0);  // tCDownloadWindow
+	Put16(dii, 0);
+	Put16(dii, 0);  // tCDownloadScenario
+	Put16(dii, 0);
+	// compatibilityDescriptor: its length, and a descriptorCount of 0. The app always skips both,
+	// so the count can't be left out.
+	Put16(dii, 2);
+	Put16(dii, 0);
+	Put16(dii, 1);  // numberOfModules
+	Put16(dii, 0);  // moduleId
+	Put16(dii, (uint32_t)(module.size() >> 16));
+	Put16(dii, (uint32_t)module.size());
+	dii.push_back(moduleVersion);
+	dii.push_back(0);  // no moduleInfo: no type_descriptor, so a multipart entity
+	Put16(dii, 0);  // no privateData
+	Bytes diiMessage;
+	DsmccHeader(diiMessage, 0x1002, transactionId, dii.size());
+	Append(diiMessage, dii);
+	mux_.WriteSection(PID_DATA, TDmb::PsiSection(0x3B, false, transactionId & 0xFFFF, diiMessage), out);
+
+	for (int block = 0; block < blocks; block++) {
+		const size_t start = (size_t)block * DDB_BLOCK_SIZE;
+		const size_t size = std::min((size_t)DDB_BLOCK_SIZE, module.size() - start);
+		Bytes ddb;
+		Put16(ddb, 0);  // moduleId
+		ddb.push_back(moduleVersion);
+		ddb.push_back(0xFF);
+		Put16(ddb, (uint32_t)block);
+		ddb.insert(ddb.end(), module.begin() + start, module.begin() + start + size);
+		Bytes ddbMessage;
+		DsmccHeader(ddbMessage, 0x1003, downloadId, ddb.size());
+		Append(ddbMessage, ddb);
+		// The table_id_extension is the module ID, the version the module's, and the section
+		// numbers the block's.
+		mux_.WriteSection(PID_DATA, NumberedSection(0x3C, 0, ddbMessage, (uint8_t)block, (uint8_t)(blocks - 1), false), out);
+	}
+}
+
 void StreamGenerator::WritePcr(int64_t pcr, Bytes *out) {
 	// Only an adaptation field: the continuity counter doesn't advance.
 	uint8_t pkt[188];
@@ -344,6 +531,9 @@ void StreamGenerator::NextFrame(Bytes *out) {
 	if (frame_ % TABLE_INTERVAL_FRAMES == 0) {
 		WriteTables(out);
 		WriteEitBit(out);
+		if (info_.dataBroadcast) {
+			WriteCarousel(out);
+		}
 	}
 
 	// An access unit delimiter, the parameter sets before an IDR picture, and the picture.
